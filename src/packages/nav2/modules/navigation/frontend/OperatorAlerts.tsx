@@ -1,4 +1,4 @@
-import { localizationRejection, localizationSummary } from "../localizationStatus";
+import { localizationRejection, localizationSummary, startBlockedEvent, type StartBlocked, type LocalizationStatus } from "../localizationStatus";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ModuleContext } from "../../../../../core/types/module";
@@ -27,7 +27,8 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
   const access = useRoverAccessContext();
   const [lostConnection, setLostConnection] = useState("");
   const [blockedRoute, setBlockedRoute] = useState<string | null>(null);
-  const [localizationAlert, setLocalizationAlert] = useState("");
+  const [notice, setNotice] = useState<StartBlocked | { kind: "fault" | "pausedPatrol"; reason: StartBlocked["reason"] }>();
+  const [gps, setGps] = useState<LocalizationStatus>();
   const [rejectedLoop, setRejectedLoop] = useState(false);
 
   useEffect(() => {
@@ -41,11 +42,15 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
     let connected = connection.getState().connected;
     let wasBlocked = false;
     let previousFault = "";
+    const stopStart = runtime.eventBus.on<StartBlocked>(startBlockedEvent, (event) => {
+      if (connected) setNotice(event);
+    });
     let reportedPreparation: NavigationState["submittedRoutePreparation"];
     const stopConnection = connection.subscribe((state) => {
       if (connected && !state.connected) {
         if (state.lastError) setLostConnection(state.lastError);
-        setLocalizationAlert("");
+        setNotice(undefined);
+        setGps(undefined);
         previousFault = "";
         reportedPreparation = navigation?.getState().submittedRoutePreparation;
       }
@@ -53,10 +58,13 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
     });
     const stopNavigation = navigation?.subscribe(({ routeMission, routePreparationResult, submittedRoutePreparation, localization, patrolMission }) => {
       if (!connected) return;
-      const fault = localization?.paused || localization?.state === "FAULT"
-        ? localizationSummary(localization)
-        : patrolMission.phase === "paused" ? localizationRejection(patrolMission.error) : "";
-      if (fault !== previousFault) setLocalizationAlert(fault);
+      setGps(localization);
+      const patrolReason = patrolMission.phase === "paused" && localizationRejection(patrolMission.error);
+      const fault = localization?.paused || localization?.state === "FAULT" ? "fault" :
+        patrolReason ? "pausedPatrol" : "";
+      if (fault && fault !== previousFault) {
+        setNotice({ kind: fault, reason: fault === "fault" ? "paused" : patrolReason || "waiting" });
+      }
       previousFault = fault;
       const blocked = routeMission.blockedState === "NEEDS_OPERATOR";
       if (blocked && !wasBlocked) setBlockedRoute(routeMission.blockedReasonText);
@@ -74,11 +82,17 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
     });
 
     return () => {
+      stopStart();
       stopConnection();
       stopNavigation?.();
     };
   }, [runtime]);
 
+  const paused = notice?.reason === "paused" || gps?.paused || gps?.state === "FAULT";
+  const ready = !paused && gps?.state === "TRACKING" && gps.ready && !gps.reversing;
+  const title = notice?.kind === "fault" ? "El robot necesita ayuda" :
+    notice?.kind === "pausedPatrol" ? "La patrulla está en pausa" :
+    notice?.kind === "patrol" ? "La patrulla no pudo empezar" : "La ruta no pudo empezar";
   return createPortal(
     <div className="nav-operator-notices" data-manual-control={manualControl}>
       {lostConnection && <OperatorNotice title="Conexión perdida" tone="critical" manualControl={manualControl}
@@ -87,9 +101,12 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
         <p>Detalle: {lostConnection}</p>
       </OperatorNotice>}
       {access && <RoverDisplacedNotice control={access} manualControl={manualControl} />}
-      {localizationAlert && <OperatorNotice title="Revisá la localización del rover" tone="critical" manualControl={manualControl}
-        onConfirm={() => setLocalizationAlert("")}>
-        <p>{localizationAlert}</p>
+      {notice && <OperatorNotice title={title} tone={paused ? "critical" : "warn"} manualControl={manualControl}
+        confirmLabel="Entendido" onConfirm={() => setNotice(undefined)}>
+        <p>{paused ? "El robot no puede confirmar su posición. Mantenelo detenido y pedí asistencia antes de continuar."
+          : ready ? "El robot ya sabe dónde está y hacia dónde apunta." : localizationSummary(gps)}</p>
+        {!paused && <p>{ready ? "Volvé a pulsar" : "Cuando el robot esté listo, volvé a pulsar"} <strong>
+          {notice.kind === "route" ? "Iniciar ruta" : "Iniciar patrulla"}</strong>.</p>}
       </OperatorNotice>}
       {blockedRoute !== null && <OperatorNotice title="La ruta no pudo continuar" tone="critical" manualControl={manualControl}
         onConfirm={() => setBlockedRoute(null)}>

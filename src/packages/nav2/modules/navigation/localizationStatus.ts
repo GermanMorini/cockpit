@@ -15,29 +15,23 @@ export function parseLocalization(value: unknown): LocalizationStatus | undefine
   };
 }
 
-export function localizationSummary(status: LocalizationStatus): string {
-  if (status.state === "FAULT" || status.paused) {
-    return "Pausa de localización. Pedí una revisión del GPS y la orientación antes de continuar.";
-  }
-  if (status.reversing) return "Esperando que termine la reversa y el rover se detenga.";
-  switch (status.state) {
-    case "WAIT_POSITION": return "Esperando una posición GPS confiable. Revisá la señal y las correcciones RTK.";
-    case "WAIT_HEADING": return "Falta confirmar la orientación. Se obtiene al avanzar en recta bajo control manual supervisado.";
-    case "ALIGNING": return "Confirmando que la posición y la orientación coincidan.";
-    case "RECOVERING": return "El rover está verificando una diferencia de posición. Esperá a que recupere el seguimiento.";
-    case "DEGRADED": return "Localización degradada. Revisá la señal GPS y las correcciones RTK.";
-    case "TRACKING": return status.ready ? "Localización lista para iniciar." : "Verificando la localización antes del inicio.";
-    default: return "Estado de localización sin confirmar.";
-  }
+export const startBlockedEvent = "nav2.mission.startBlocked";
+export type StartBlocked = { kind: "route" | "patrol"; reason: "waiting" | "paused" };
+
+export function localizationRejection(reason: unknown): StartBlocked["reason"] | undefined {
+  const text = reason instanceof Error ? reason.message : String(reason ?? "");
+  if (/\b(localization pause is active|route_localization_paused|localization_paused)\b/i.test(text)) return "paused";
+  if (/\blocalization_not_ready\b/i.test(text)) return "waiting";
 }
 
-export function localizationRejection(reason: unknown): string {
-  const text = reason instanceof Error ? reason.message : String(reason ?? "");
-  if (/\b(localization pause is active|route_localization_paused|localization_paused)\b/i.test(text)) {
-    return "La navegación está pausada por localización. Pedí una revisión antes de volver a iniciar.";
+export function localizationSummary(status?: LocalizationStatus): string {
+  if (status?.reversing) return "Esperá a que el robot termine de retroceder y se detenga.";
+  switch (status?.state) {
+    case "WAIT_POSITION": return "El robot todavía no sabe dónde está. Esperá a que reciba señal del GPS.";
+    case "WAIT_HEADING": return "El robot todavía no sabe hacia dónde apunta. Pedile al operador que lo haga avanzar en línea recta, en modo manual y en una zona despejada.";
+    case "ALIGNING": return "El robot está comprobando dónde está y hacia dónde apunta. Esperá unos segundos.";
+    case "RECOVERING": return "El robot está comprobando su posición. Esperá unos segundos.";
+    case "DEGRADED": return "El robot perdió precisión. Esperá a que se recupere la señal del GPS.";
+    default: return "El robot todavía no pudo confirmar dónde está o hacia dónde apunta. Si el aviso se repite, pedí asistencia.";
   }
-  if (/\blocalization_not_ready\b/i.test(text)) {
-    return "El rover no confirmó la localización al iniciar. Revisá el GPS y la orientación. Cuando estén listos, volvé a iniciar la misión.";
-  }
-  return "";
 }
