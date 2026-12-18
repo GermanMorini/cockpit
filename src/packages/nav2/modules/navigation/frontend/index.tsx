@@ -1,3 +1,4 @@
+import { localizationRejection, localizationSummary } from "../localizationStatus";
 import { isHostBridgeAvailable } from "../../../../../platform/host/bridge";
 import { MissionAlertSound } from "./MissionAlertSound";
 import { useRoverAccessContext } from "./RoverAccessDialog";
@@ -1044,7 +1045,7 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
   const routePreparationError = rejection === "no_near_segment"
     ? "La ruta en bucle no arrancó porque el robot no está lo bastante cerca de un tramo válido. " +
       "Acércalo y oriéntalo en el sentido del recorrido, o desmarca «Repetir la ruta al terminar» para recorrerla una vez."
-    : rejection ? "El robot no pudo preparar la ruta. Revisa su posición y el recorrido antes de reintentar." : "";
+    : rejection ? localizationRejection(rejection) || "El robot no pudo preparar la ruta. Revisa su posición y el recorrido antes de reintentar." : "";
   useEffect(() => {
     if (!connState.connected || preparationSuperseded) setRoutePreparationId(undefined);
   }, [connState.connected, preparationSuperseded]);
@@ -1053,7 +1054,7 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
     patrolPreparationId === patrolMission.preparationId;
   const patrolPreparationError = connState.connected && patrolPreparationMatches &&
     patrolMission.preparationStatus === "rejected"
-    ? patrolMission.preparationRejection || "El robot no pudo preparar la patrulla."
+    ? localizationRejection(patrolMission.preparationRejection) || patrolMission.preparationRejection || "El robot no pudo preparar la patrulla."
     : "";
   const patrolPreparationFinished = patrolPreparationMatches && (
     patrolMission.preparationStatus === "rejected" ||
@@ -1082,6 +1083,10 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
   const routeBlock = describeRouteBlock(routeMission);
   const routeMissionActivity = getRouteMissionActivityState(routeMission, telemetrySnapshot?.goalActive === true);
   const patrolPaused = patrolMission.phase === "paused";
+  const patrolLocalizationError = connState.connected && patrolPaused
+    ? localizationRejection(patrolMission.error) : "";
+  const startError = routeStartError || routePreparationError || patrolStartError ||
+    patrolPreparationError || patrolLocalizationError;
   const routePaused = routeMission.paused && !patrolMission.active && !patrolPaused;
   const missionPaused = patrolPaused || routePaused;
   const missionActive = patrolMission.active || (!missionPaused &&
@@ -1145,10 +1150,19 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
   const emitError = (text: string): void => {
     runtime.eventBus.emit("console.event", { level: "error", text, timestamp: Date.now() });
   };
+  useEffect(() => {
+    if (!connState.connected) {
+      setRouteStartError("");
+      setPatrolStartError("");
+    }
+  }, [connState.connected]);
+
   const startMission = async (kind: "route" | "patrol"): Promise<void> => {
     if (mobileSection && !window.confirm(kind === "patrol" ? "¿Iniciar patrulla?" : "¿Iniciar ruta?")) return;
     if (kind === "patrol") {
       if (patrolStartDisabled) return;
+      setRouteStartError("");
+      setRoutePreparationId(undefined);
       setPatrolPreparationId(undefined);
       setPatrolStartPending(true);
       setPatrolStartError("");
@@ -1156,7 +1170,7 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
         const started = await navService.sendPatrolMission();
         setPatrolPreparationId(started.preparationId);
       } catch (error) {
-        const errorMessage = `No se pudo iniciar la patrulla: ${String(error)}`;
+        const errorMessage = localizationRejection(error) || `No se pudo iniciar la patrulla: ${String(error)}`;
         setPatrolStartError(errorMessage);
         emitError(errorMessage);
       } finally {
@@ -1165,6 +1179,8 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
       return;
     }
     if (routeStartDisabled) return;
+    setPatrolStartError("");
+    setPatrolPreparationId(undefined);
     setRouteStartPending(true);
     setRouteStartError("");
     setRoutePreparationId(undefined);
@@ -1173,7 +1189,7 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
       setRoutePreparationId(started.preparationId);
       emitInfo(`Ruta enviada (${started.inputCount} puntos)`);
     } catch (error) {
-      const errorMessage = `No se pudo iniciar la ruta: ${String(error)}`;
+      const errorMessage = localizationRejection(error) || `No se pudo iniciar la ruta: ${String(error)}`;
       setRouteStartError(errorMessage);
       emitError(errorMessage);
     } finally {
@@ -1323,6 +1339,9 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
           </button>}
         </div>
         <div className="nav-sidebar-execution">
+          {connState.connected && navState.localization && (
+            <p className="ps-status-note" role="status">{localizationSummary(navState.localization)}</p>
+          )}
           {routeBlock ? (
             <div className={routeBlock.tone === "error" ? "ps-status-error nav-mission-block-alert" : "ps-status-note"}
               role={routeBlock.tone === "error" ? "alert" : "status"}>
@@ -1419,8 +1438,8 @@ export function NavigationSidebarPanel({ runtime, mobileSection, routeSelectionD
               <ButtonFace icon={<NavGlyph kind="home" />} label="VOLVER A HOME" meta="Regresar al punto de inicio" />
             </button>
           ) : null}
-          {routeStartError || routePreparationError || patrolStartError || patrolPreparationError ? (
-            <p className="ps-status-error" role="alert">{routeStartError || routePreparationError || patrolStartError || patrolPreparationError}</p>
+          {startError ? (
+            <p className="ps-status-error" role="alert">{startError}</p>
           ) : null}
         </div>
       </NavSidebarCollapsibleSection>

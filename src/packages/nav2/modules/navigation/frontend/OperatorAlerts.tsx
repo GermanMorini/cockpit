@@ -1,3 +1,4 @@
+import { localizationRejection, localizationSummary } from "../localizationStatus";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ModuleContext } from "../../../../../core/types/module";
@@ -26,6 +27,7 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
   const access = useRoverAccessContext();
   const [lostConnection, setLostConnection] = useState("");
   const [blockedRoute, setBlockedRoute] = useState<string | null>(null);
+  const [localizationAlert, setLocalizationAlert] = useState("");
   const [rejectedLoop, setRejectedLoop] = useState(false);
 
   useEffect(() => {
@@ -38,16 +40,24 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
       ? runtime.getService<NavigationService>("nav2.service.navigation") : null;
     let connected = connection.getState().connected;
     let wasBlocked = false;
+    let previousFault = "";
     let reportedPreparation: NavigationState["submittedRoutePreparation"];
     const stopConnection = connection.subscribe((state) => {
       if (connected && !state.connected) {
         if (state.lastError) setLostConnection(state.lastError);
+        setLocalizationAlert("");
+        previousFault = "";
         reportedPreparation = navigation?.getState().submittedRoutePreparation;
       }
       connected = state.connected;
     });
-    const stopNavigation = navigation?.subscribe(({ routeMission, routePreparationResult, submittedRoutePreparation }) => {
+    const stopNavigation = navigation?.subscribe(({ routeMission, routePreparationResult, submittedRoutePreparation, localization, patrolMission }) => {
       if (!connected) return;
+      const fault = localization?.paused || localization?.state === "FAULT"
+        ? localizationSummary(localization)
+        : patrolMission.phase === "paused" ? localizationRejection(patrolMission.error) : "";
+      if (fault !== previousFault) setLocalizationAlert(fault);
+      previousFault = fault;
       const blocked = routeMission.blockedState === "NEEDS_OPERATOR";
       if (blocked && !wasBlocked) setBlockedRoute(routeMission.blockedReasonText);
       wasBlocked = blocked;
@@ -77,6 +87,10 @@ export function OperatorAlerts({ runtime }: { runtime: ModuleContext }): JSX.Ele
         <p>Detalle: {lostConnection}</p>
       </OperatorNotice>}
       {access && <RoverDisplacedNotice control={access} manualControl={manualControl} />}
+      {localizationAlert && <OperatorNotice title="Revisá la localización del rover" tone="critical" manualControl={manualControl}
+        onConfirm={() => setLocalizationAlert("")}>
+        <p>{localizationAlert}</p>
+      </OperatorNotice>}
       {blockedRoute !== null && <OperatorNotice title="La ruta no pudo continuar" tone="critical" manualControl={manualControl}
         onConfirm={() => setBlockedRoute(null)}>
         {blockedRoute && <p>{blockedRoute}</p>}
