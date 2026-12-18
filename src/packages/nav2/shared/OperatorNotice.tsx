@@ -19,13 +19,14 @@ export function useManualControl(runtime: ModuleContext): boolean {
   return manualControl;
 }
 
-export function OperatorNotice({ title, tone, children, manualControl, onConfirm, busy = false }: {
+export function OperatorNotice({ title, tone, children, manualControl, onConfirm, busy = false, confirmLabel = "OK" }: {
   title: string;
   tone: "warn" | "critical";
   children: ReactNode;
   manualControl: boolean;
   onConfirm: () => void;
   busy?: boolean;
+  confirmLabel?: string;
 }): JSX.Element {
   return (
     <aside className={`nav-rover-access-dialog nav-operator-notice tone-${tone}`}>
@@ -35,7 +36,7 @@ export function OperatorNotice({ title, tone, children, manualControl, onConfirm
       </div>
       <div className="nav-rover-access-actions">
         <button type="button" className="bt prim-btn" disabled={manualControl || busy} onClick={onConfirm}>
-          OK
+          {confirmLabel}
         </button>
       </div>
       {manualControl && <p>Salí del modo manual para confirmar el aviso.</p>}
