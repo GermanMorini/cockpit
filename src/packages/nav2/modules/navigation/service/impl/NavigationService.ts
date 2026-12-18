@@ -1,3 +1,4 @@
+import { parseLocalization, type LocalizationStatus } from "../../localizationStatus";
 import { adjustLegacyManualUart } from "../legacyManualUart";
 import { accountStorage } from "../../../../../../core/config/accountStorage";
 import type { RobotDispatcher } from "../../dispatcher/impl/RobotDispatcher";
@@ -54,6 +55,7 @@ export interface RouteEditorState {
 }
 
 export interface PatrolMissionStateData {
+  error?: string;
   preparationId?: number;
   preparationStatus?: string;
   preparationRejection?: string;
@@ -207,6 +209,7 @@ export interface PatrolLoopState {
 }
 
 export interface NavigationState {
+  localization?: LocalizationStatus;
   waypoints: GoalInput[];
   routeEditor: RouteEditorState;
   patrolMissionProfile: PatrolMissionProfile;
@@ -1019,6 +1022,7 @@ function parsePatrolMissionState(message: Record<string, unknown>): PatrolMissio
 
   return {
     preparationId: Number(candidate.preparation_id) || undefined,
+    error: String(candidate.error ?? ""),
     preparationStatus: String(candidate.preparation_status ?? ""),
     preparationRejection: String(candidate.preparation_rejection ?? ""),
     active: candidate.active === true,
@@ -1309,6 +1313,7 @@ export class NavigationService {
       subscribePatrolStatus?: (callback: (message: Record<string, unknown>) => void) => () => void;
     };
     dispatcher.subscribeState?.((message) => {
+      this.applyLocalization(message.gnss_guard);
       this.setRemoteStopEnabled(message.remote_stop_enabled === true);
       const link = message.remote_link_status;
       const remoteLinkStatus = link === "paused" || link === "resume_available" || link === "resuming"
@@ -1334,6 +1339,7 @@ export class NavigationService {
       this.applyPatrolMissionPayload(message);
     });
     dispatcher.subscribeNavTelemetry?.((message) => {
+      if ("gnss_guard" in message) this.applyLocalization(message.gnss_guard);
       this.applyControlLockPayload(message);
       this.applyManualControlPayload(message);
       this.applyRouteMissionPayload(message);
@@ -2221,6 +2227,7 @@ export class NavigationService {
     this.loadedRobotRoute = null;
     this.state = { ...this.state, savedRouteNames: [],
       routeEditor: { ...this.state.routeEditor, activeRouteName: null },
+      localization: undefined,
       routeLibrary: { connected, busy: false, error: "", conflict: false } };
     // A detached draft must be explicitly saved to the newly connected robot.
     this.savedRouteSnapshotKey = hasCleanEmptyRoute ? this.currentRouteSnapshotKey() : null;
@@ -3714,6 +3721,15 @@ export class NavigationService {
       ...this.state,
       patrolLoop: next
     };
+    this.emit();
+  }
+
+  private applyLocalization(raw: unknown): void {
+    const next = parseLocalization(raw);
+    const prev = this.state.localization;
+    if (prev?.state === next?.state && prev?.ready === next?.ready &&
+        prev?.paused === next?.paused && prev?.reversing === next?.reversing) return;
+    this.state = { ...this.state, localization: next };
     this.emit();
   }
 
